@@ -2015,6 +2015,52 @@ window.__ModuleLoader__.load({
           (document.head || document.documentElement).appendChild(st);
         }
       } catch (e) { /* ignore */ }
+
+      /* 本机修复：dsh-claude-style 0.22.9 把会话顶栏抬进窗口标题栏，其容器
+         只有约 33px 高且 overflow:clip；弹层定位 top:calc(100% + 6px) 落在
+         容器之外，被整块裁掉——表现为「按钮有高亮但面板不出现」。
+         实测（rect=877,65 385x421 / clippingAncestors 含 1383x33 裁剪框）。
+         这里在弹层打开后沿真实祖先链放开裁剪：只处理「装不下弹层」的容器，
+         装得下的（如聊天滚动区）保持原样，避免破坏滚动。 */
+      try {
+        if (typeof document !== "undefined" && !window.__dshBadgeUnclip) {
+          window.__dshBadgeUnclip = true;
+          const HEADER_SEL = '[data-slot="conversation.session.header.actions"]';
+          const unclip = (el) => {
+            const r = el.getBoundingClientRect();
+            let p = el.parentElement;
+            while (p && p !== document.documentElement) {
+              const cs = getComputedStyle(p);
+              const clips = cs.overflow !== "visible" || cs.overflowX !== "visible" || cs.overflowY !== "visible";
+              if (clips) {
+                const pr = p.getBoundingClientRect();
+                /* 容器装不下弹层才放开；装得下则保持原样 */
+                if (pr.height < r.bottom - pr.top + 8 || pr.width < r.width) {
+                  p.style.setProperty("overflow", "visible", "important");
+                  p.style.setProperty("overflow-x", "visible", "important");
+                  p.style.setProperty("overflow-y", "visible", "important");
+                }
+              }
+              p = p.parentElement;
+            }
+          };
+          document.addEventListener("click", (e) => {
+            const t = e.target;
+            if (!t || !t.closest || !t.closest(HEADER_SEL)) return;
+            /* 等 React 提交后弹层已在 DOM 中再解裁剪 */
+            setTimeout(function () {
+              const slot = document.querySelector(HEADER_SEL);
+              if (!slot) return;
+              const pops = Array.prototype.slice.call(slot.querySelectorAll("div")).filter(function (el) {
+                const cs = getComputedStyle(el);
+                return cs.position === "absolute" && Number(cs.zIndex) >= 10000;
+              });
+              for (const el of pops) unclip(el);
+            }, 0);
+          }, true);
+        }
+      } catch (e) { /* ignore */ }
+
       agyModule.apply(ctx, snapshot);
       qwenModule.apply(ctx, snapshot);
       wbModule.apply(ctx, snapshot);
